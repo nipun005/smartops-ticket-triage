@@ -1,0 +1,75 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Lambda deployment dependencies (installed by deploy-lambda.cmd)
+smartops/lambda/boto3/
+smartops/lambda/botocore/
+smartops/lambda/pydantic/
+smartops/lambda/pydantic_core/
+smartops/lambda/s3transfer/
+smartops/lambda/jmespath/
+smartops/lambda/urllib3/
+smartops/lambda/dateutil/
+smartops/lambda/six.py
+smartops/lambda/typing_extensions.py
+smartops/lambda/typing_inspection.py
+smartops/lambda/typing_inspection/
+smartops/lambda/annotated_types/
+smartops/lambda/*.dist-info/
+smartops/lambda/lambda.zip
+smartops/lambda/bin/
+
+# Environment
+.env
+.env.local
+
+# AWS
+.aws-sam/
+*.pem
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.kiro/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Test data (local testing only)
+test_*.json
+test_*.csv
+new_testdata.json

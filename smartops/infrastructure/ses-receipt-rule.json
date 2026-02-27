@@ -1,0 +1,15 @@
+{
+  "Name": "save-emails-to-s3",
+  "Enabled": true,
+  "TlsPolicy": "Optional",
+  "Recipients": [],
+  "Actions": [
+    {
+      "S3Action": {
+        "BucketName": "smartops-tickets-dev",
+        "ObjectKeyPrefix": "emails/"
+      }
+    }
+  ],
+  "ScanEnabled": true
+}

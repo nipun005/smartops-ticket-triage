@@ -1,0 +1,195 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: SmartOps - AI-Powered Ticket Triage System
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - prod
+
+Resources:
+  # S3 Bucket for raw tickets
+  TicketBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub smartops-tickets-${Environment}
+
+  # DynamoDB Table
+  TicketTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub smartops-tickets-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: ticket_id
+          AttributeType: S
+        - AttributeName: severity
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: S
+        - AttributeName: category
+          AttributeType: S
+      KeySchema:
+        - AttributeName: ticket_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: severity-timestamp-index
+          KeySchema:
+            - AttributeName: severity
+              KeyType: HASH
+            - AttributeName: timestamp
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: category-timestamp-index
+          KeySchema:
+            - AttributeName: category
+              KeyType: HASH
+            - AttributeName: timestamp
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # SNS Topic for critical alerts
+  CriticalAlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub smartops-critical-alerts-${Environment}
+      DisplayName: SmartOps Critical Ticket Alerts
+
+  # Lambda Function
+  TriageFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub smartops-triage-${Environment}
+      Runtime: python3.13
+      Handler: handler.lambda_handler
+      CodeUri: ../lambda/
+      Timeout: 90
+      MemorySize: 1024
+      Environment:
+        Variables:
+          DYNAMODB_TABLE_NAME: !Ref TicketTable
+          SNS_TOPIC_ARN: !Ref CriticalAlertsTopic
+          S3_BUCKET_NAME: !Ref TicketBucket
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref TicketBucket
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TicketTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt CriticalAlertsTopic.TopicName
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+                - bedrock:Converse
+              Resource:
+                - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/amazon.nova-lite-v1:0
+                - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/amazon.nova-sonic-v1:0
+            - Effect: Allow
+              Action:
+                - transcribe:StartTranscriptionJob
+                - transcribe:GetTranscriptionJob
+                - transcribe:DeleteTranscriptionJob
+              Resource: "*"
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+                - s3:DeleteObject
+              Resource: !Sub arn:aws:s3:::${TicketBucket}/temp-transcribe/*
+  
+  # Permission for S3 to invoke Lambda
+  LambdaInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !GetAtt TriageFunction.Arn
+      Action: lambda:InvokeFunction
+      Principal: s3.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !Sub arn:aws:s3:::smartops-tickets-${Environment}
+
+  # Custom resource to add S3 notification after Lambda is created
+  S3NotificationConfiguration:
+    Type: Custom::S3BucketNotification
+    Properties:
+      ServiceToken: !GetAtt S3NotificationFunction.Arn
+      BucketName: !Ref TicketBucket
+      LambdaFunctionArn: !GetAtt TriageFunction.Arn
+      NotificationId: S3ObjectCreatedEvent
+  
+  # Lambda function to configure S3 notifications (helper)
+  S3NotificationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      InlineCode: |
+        import json
+        import boto3
+        import cfnresponse
+        
+        s3 = boto3.client('s3')
+        
+        def handler(event, context):
+            try:
+                bucket = event['ResourceProperties']['BucketName']
+                lambda_arn = event['ResourceProperties']['LambdaFunctionArn']
+                
+                if event['RequestType'] == 'Delete':
+                    s3.put_bucket_notification_configuration(
+                        Bucket=bucket,
+                        NotificationConfiguration={}
+                    )
+                else:
+                    s3.put_bucket_notification_configuration(
+                        Bucket=bucket,
+                        NotificationConfiguration={
+                            'LambdaFunctionConfigurations': [{
+                                'LambdaFunctionArn': lambda_arn,
+                                'Events': ['s3:ObjectCreated:*'],
+                                'Filter': {
+                                    'Key': {
+                                        'FilterRules': [{
+                                            'Name': 'prefix',
+                                            'Value': 'tickets/'
+                                        }]
+                                    }
+                                }
+                            }]
+                        }
+                    )
+                
+                cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
+            except Exception as e:
+                print(f"Error: {str(e)}")
+                cfnresponse.send(event, context, cfnresponse.FAILED, {})
+      Handler: index.handler
+      Runtime: python3.13
+      Timeout: 30
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:PutBucketNotification
+                - s3:GetBucketNotification
+              Resource: !Sub arn:aws:s3:::smartops-tickets-${Environment}
+
+Outputs:
+  BucketName:
+    Description: S3 Bucket for tickets
+    Value: !Ref TicketBucket
+  
+  TableName:
+    Description: DynamoDB Table name
+    Value: !Ref TicketTable
+  
+  TopicArn:
+    Description: SNS Topic ARN
+    Value: !Ref CriticalAlertsTopic
+  
+  FunctionArn:
+    Description: Lambda Function ARN
+    Value: !GetAtt TriageFunction.Arn
+
